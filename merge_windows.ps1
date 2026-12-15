@@ -215,14 +215,16 @@ function Invoke-InteractiveMerger {
     Write-Host '  [1] Локально, без AI и внешних запросов' -ForegroundColor Green
     Write-Host '  [2] AI-семантика только для непонятных PDF (меньше запросов)'
     Write-Host '  [3] AI-семантика для всех PDF (первый раз может быть платным)'
+    Write-Host '  [4] PDF Merger 2.0: отдельное выделение пустых и информационных страниц' -ForegroundColor Cyan
     Write-Host '  [0] Нет, выйти'
     Write-Host 'Для [2] и [3] во внешний API передаётся текст из PDF (до 8500 символов за запрос).' -ForegroundColor Yellow
     Write-Host 'Текст может включать конфиденциальные медицинские сведения.' -ForegroundColor Yellow
     Write-Host 'Для подтверждённых AI анализов можно дополнительно проверить отдельные страницы и исключить только общие справочные страницы.'
     Write-Host 'Результаты семантической проверки кэшируются локально по содержимому PDF.'
     $aiClassification = $null
+    $useV2 = $false
     do {
-        $choice = (Read-Host 'Выберите действие [1/2/3/0]').Trim().ToLowerInvariant()
+        $choice = (Read-Host 'Выберите действие [1/2/3/4/0]').Trim().ToLowerInvariant()
         if ($choice -in @('0', 'нет', 'н', 'n', 'no')) {
             Write-Host 'Отменено. Файлы не изменены.'
             return 0
@@ -230,8 +232,24 @@ function Invoke-InteractiveMerger {
         if ($choice -in @('1', 'да', 'д', 'y', 'yes')) { break }
         if ($choice -eq '2') { $aiClassification = 'review'; break }
         if ($choice -eq '3') { $aiClassification = 'all'; break }
-        Write-Host 'Введите 1 (локально), 2 (только спорные), 3 (все) или 0.' -ForegroundColor Yellow
+        if ($choice -eq '4') { $useV2 = $true; break }
+        Write-Host 'Введите 1 (локально), 2 (только спорные), 3 (все), 4 (2.0) или 0.' -ForegroundColor Yellow
     } while ($true)
+
+    if ($useV2) {
+        Write-Host 'Экспериментальный режим 2.0: отдельная папка каждого запуска; прежний output не изменяется.' -ForegroundColor Cyan
+        Write-Host 'Текст документов и отдельных страниц передаётся в настроенный AI API; он может содержать медицинские и персональные данные. Запросы могут быть платными.' -ForegroundColor Yellow
+        Write-Host 'Выделенные страницы сохраняются в два PDF для ручной проверки, неопределённые остаются в основном результате или На_проверку.'
+        do {
+            $v2Choice = (Read-Host '1 — разрешить AI (включая определение неизвестных дат); 2 — разрешить AI без определения дат; 0 — отмена').Trim()
+            if ($v2Choice -eq '0') { return 0 }
+        } until ($v2Choice -in @('1', '2'))
+        $v2Args = @('--input-dir', $InputDir, '--output-dir', $OutputDir, '--env-file', $EnvConfig, '--allow-ai')
+        if ($v2Choice -eq '1') { $v2Args += '--rename-with-ai' }
+        $v2Program = Join-Path $ProjectRoot 'pdf_merger_v2.py'
+        & $python -u $v2Program @v2Args | Out-Host
+        return [int]$LASTEXITCODE
+    }
 
     $filterReferences = $false
     if ($null -ne $aiClassification) {

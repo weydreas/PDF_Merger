@@ -40,7 +40,7 @@ class WindowsConsoleFlowTests(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
-        for filename in ('merge_windows.ps1', 'pdf_merger.py', 'ai_renamer.py', 'document_router.py', 'semantic_classifier.py', 'dependency_check.py', 'requirements.txt', '.env.example'):
+        for filename in ('merge_windows.ps1', 'pdf_merger.py', 'ai_renamer.py', 'document_router.py', 'semantic_classifier.py', 'pdf_merger_v2.py', 'dependency_check.py', 'requirements.txt', '.env.example'):
             shutil.copy2(ROOT / filename, self.root / filename)
 
     def invoke_ps(self, answer=''):
@@ -225,6 +225,29 @@ class WindowsConsoleFlowTests(unittest.TestCase):
         self.assertNotEqual(ai.returncode, 0)
         self.assertIn('AI-семантика: режим all', ai.stdout)
         self.assertIn('PDF_MERGER_API_KEY', ai.stdout + ai.stderr)
+
+    def test_v2_menu_is_opt_in_and_keeps_legacy_output(self):
+        self.assertEqual(self.invoke_ps('\n').returncode, 0)
+        source = self.root / 'input' / '2026-11-18-Blank.pdf'
+        writer = PdfWriter()
+        writer.add_blank_page(width=123, height=100)
+        with source.open('wb') as file:
+            writer.write(file)
+        writer.close()
+        self.assertEqual(self.invoke_ps('1\n').returncode, 0)
+        legacy = next((self.root / 'output' / 'На_проверку').glob('*.pdf'))
+        saved = legacy.read_bytes()
+        canceled = self.invoke_ps('4\n0\n')
+        self.assertEqual(canceled.returncode, 0, canceled.stdout + canceled.stderr)
+        mode = self.root / 'output' / 'PDF_Merger_2.0'
+        self.assertFalse(mode.exists())
+        (self.root / '.env').write_text('PDF_MERGER_API_KEY=testing-only-key\n', encoding='utf-8')
+        result = self.invoke_ps('4\n2\n')
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        runs = list(mode.glob('run-*'))
+        self.assertEqual(len(runs), 1)
+        self.assertEqual(len(PdfReader(str(runs[0] / 'Пустые_страницы.pdf')).pages), 1)
+        self.assertEqual(legacy.read_bytes(), saved)
 
     def test_nonstandard_name_requires_explicit_ai_consent(self):
         self.assertEqual(self.invoke_ps('\n').returncode, 0)
