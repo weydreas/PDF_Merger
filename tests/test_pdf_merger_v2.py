@@ -1,12 +1,17 @@
 """Synthetic tests for the separate 2.0 mode, without external API."""
+from contextlib import redirect_stdout, redirect_stderr
+from io import StringIO
 import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
 
 from pypdf import PdfReader, PdfWriter
-from pypdf.generic import DecodedStreamObject, NameObject, DictionaryObject
+from pypdf.generic import DecodedStreamObject, NameObject, DictionaryObject, ArrayObject
 
 from document_router import DocumentClass
 from pdf_merger import process
@@ -34,6 +39,11 @@ def make_pdf(path, kinds):
 
 class V2Tests(unittest.TestCase):
     def setUp(self):
+        # Match the existing legacy suite: capture Unicode independently of
+        # the test runner console code page, without changing any assertions.
+        for capture in (redirect_stdout(StringIO()), redirect_stderr(StringIO())):
+            capture.__enter__()
+            self.addCleanup(capture.__exit__, None, None, None)
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
@@ -105,6 +115,63 @@ class V2Tests(unittest.TestCase):
         api.assert_not_called()
         self.assertFalse((self.output / MODE_DIR).exists())
         self.assertGreater(result.groups_written, 0)
+
+    def test_mid_write_failure_does_not_publish_or_change_old_results(self):
+        old = self.output / "legacy.pdf"
+        old.write_bytes(self.lab.read_bytes())
+        before = old.read_bytes()
+        from pdf_merger import _write_atomic
+        calls = 0
+
+        def fail_second(*args, **kwargs):
+            nonlocal calls
+            calls += 1
+            if calls == 2:
+                raise OSError("simulated write failure")
+            return _write_atomic(*args, **kwargs)
+
+        with patch("pdf_merger_v2.request_classification", side_effect=self.page_reply), patch(
+                "pdf_merger_v2.classify_documents_with_ai", side_effect=self.documents), patch(
+                "pdf_merger_v2._write_atomic", side_effect=fail_second):
+            with self.assertRaises(OSError):
+                process_v2(self.input, self.output, env_file=self.env)
+        self.assertEqual(calls, 2)
+        self.assertEqual(old.read_bytes(), before)
+        self.assertEqual(list((self.output / MODE_DIR).iterdir()), [])
+
+    def test_changed_source_never_publishes(self):
+        def changed_documents(paths, *args, **kwargs):
+            make_pdf(self.lab, [(999, "result"), (102, "reference"), (103, "blank")])
+            return self.documents(paths, *args, **kwargs)
+
+        with patch("pdf_merger_v2.request_classification", side_effect=self.page_reply), patch(
+                "pdf_merger_v2.classify_documents_with_ai", side_effect=changed_documents):
+            with self.assertRaisesRegex(ValueError, "Исходный PDF изменился"):
+                process_v2(self.input, self.output, env_file=self.env)
+        self.assertEqual(list((self.output / MODE_DIR).iterdir()), [])
+
+    def test_annotated_blank_is_not_discarded(self):
+        writer = PdfWriter()
+        self.addCleanup(writer.close)
+        page = writer.add_blank_page(width=100, height=100)
+        page[NameObject("/Annots")] = ArrayObject()
+        with patch("pdf_merger_v2.request_classification") as api:
+            self.assertEqual(page_category(page, None), "retain")
+            api.assert_not_called()
+
+    def test_cli_utf8_even_with_legacy_console_encoding(self):
+        for path in self.input.iterdir():
+            path.unlink()
+        make_pdf(self.lab, [(111, "blank")])
+        script = Path(__file__).resolve().parents[1] / "pdf_merger_v2.py"
+        run = subprocess.run([sys.executable, str(script), "--input-dir", str(self.input),
+                              "--output-dir", str(self.output), "--env-file", str(self.env),
+                              "--allow-ai"], env=dict(os.environ, PYTHONIOENCODING="cp1252",
+                                                       PDF_MERGER_API_KEY="test-only-key"),
+                             capture_output=True, timeout=30)
+        self.assertEqual(run.returncode, 0, run.stderr.decode("utf-8", errors="replace"))
+        self.assertIn("баланс 1 = 1", run.stdout.decode("utf-8"))
+        self.assertEqual(len(list((self.output / MODE_DIR).glob("run-*"))), 1)
 
     def test_cli_requires_explicit_ai_consent(self):
         with self.assertRaises(SystemExit) as exc:

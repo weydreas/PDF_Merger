@@ -214,4 +214,9 @@ def main(argv=None) -> int:
 
 
 if __name__ == "__main__":
+    # Windows redirected consoles may default to CP1252. Keep the CLI UTF-8
+    # independently of the PowerShell launcher; do not modify imported callers.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="backslashreplace")
     raise SystemExit(main())
