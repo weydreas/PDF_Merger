@@ -46,7 +46,9 @@ class V2Tests(unittest.TestCase):
             self.addCleanup(capture.__exit__, None, None, None)
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
+        # process_v2 canonicalizes its inputs. Windows TEMP can use an 8.3
+        # alias; resolve the fixture too, so mocks use actual source identity.
+        self.root = Path(tmp.name).resolve()
         self.input = self.root / "input"
         self.output = self.root / "output"
         self.input.mkdir()
@@ -64,7 +66,9 @@ class V2Tests(unittest.TestCase):
         return {"category": "reference_only" if text.strip() == "reference" else "retain"}
 
     def documents(self, paths, *args, **kwargs):
-        return {p: DocumentClass("lab", "Анализы", "test") if p == self.lab
+        self.assertEqual(len(paths), 2)
+        self.assertEqual({p.resolve() for p in paths}, {self.lab, self.study})
+        return {p: DocumentClass("lab", "Анализы", "test") if p.samefile(self.lab)
                 else DocumentClass("study", "ЭКГ", "test") for p in paths}
 
     def widths(self, path):
@@ -84,7 +88,9 @@ class V2Tests(unittest.TestCase):
         self.assertNotEqual(first, second)
         self.assertEqual(self.widths(first / "Пустые_страницы.pdf"), [203, 103])
         self.assertEqual(self.widths(first / "Информационные_страницы.pdf"), [202, 102])
-        self.assertEqual(self.widths(first / "Анализы" / "2026.01.02-Анализы.pdf"), [101])
+        lab_output = first / "Анализы" / "2026.01.02-Анализы.pdf"
+        self.assertTrue(lab_output.is_file(), [str(p.relative_to(first)) for p in first.rglob("*.pdf")])
+        self.assertEqual(self.widths(lab_output), [101])
         self.assertEqual(self.widths(first / "Обследования" / "2026.01.01-ЭКГ.pdf"), [201, 204])
         self.assertEqual(self.widths(first / "На_проверку" / "Без-даты-0001.pdf"), [301])
         report = json.loads((first / "Состав_страниц.json").read_text(encoding="utf-8"))
