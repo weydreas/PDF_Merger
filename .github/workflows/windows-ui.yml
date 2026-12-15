@@ -2,6 +2,8 @@ name: PDF Merger regression tests
 
 on:
   pull_request:
+  push:
+    branches: [main]
 
 permissions:
   contents: read
@@ -17,7 +19,7 @@ jobs:
       - name: Install test dependencies
         run: python -m pip install -r requirements.txt
       - name: Compile Python sources
-        run: python -m compileall -q pdf_merger.py ai_renamer.py document_router.py dependency_check.py tests
+        run: python -m compileall -q pdf_merger.py ai_renamer.py document_router.py dependency_check.py semantic_classifier.py pdf_merger_v2.py tests
       - name: Unit tests (no external API calls)
         run: python -m unittest discover -s tests -v
 
@@ -31,6 +33,6 @@ jobs:
       - name: Install test dependencies
         run: python -m pip install -r requirements.txt
       - name: Compile Python sources
-        run: python -m compileall -q pdf_merger.py ai_renamer.py document_router.py dependency_check.py tests
+        run: python -m compileall -q pdf_merger.py ai_renamer.py document_router.py dependency_check.py semantic_classifier.py pdf_merger_v2.py tests
       - name: Unit + PowerShell 5.1 interaction tests
         run: python -m unittest discover -s tests -v
